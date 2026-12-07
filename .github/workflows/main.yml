@@ -1,0 +1,75 @@
+name: Build APK and AAB
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      SECRET_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare signing key
+        run: |
+          KS="$RUNNER_TEMP/release.jks"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+            echo "KEYSTORE_PASSWORD=$SECRET_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$SECRET_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v -keystore "$KS" -storepass android123 -keypass android123 \
+              -alias reachkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Reach Booster, O=Reach Booster, C=EG"
+            echo "KEYSTORE_PASSWORD=android123" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=reachkey" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android123" >> "$GITHUB_ENV"
+          fi
+          echo "KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+
+      - name: Locate Gradle project
+        run: |
+          SETTINGS=$(grep -rl --include=settings.gradle.kts 'rootProject.name = "ReachBooster"' . | head -n 1)
+          if [ -z "$SETTINGS" ]; then SETTINGS=$(find . -name settings.gradle.kts -o -name settings.gradle | head -n 1); fi
+          if [ -z "$SETTINGS" ]; then echo "No Gradle project found in the repository"; exit 1; fi
+          DIR=$(dirname "$SETTINGS")
+          echo "Gradle project found in: $DIR"
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+
+      - name: Build release APK and AAB
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleRelease bundleRelease --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReachBooster-APK
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/release/*.apk
+
+      - name: Upload AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReachBooster-AAB
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/bundle/release/*.aab
