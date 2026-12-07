@@ -49,11 +49,25 @@ jobs:
           fi
           echo "KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
 
+      - name: Unzip project if uploaded as zip
+        run: |
+          mkdir -p unzipped_project
+          find . -maxdepth 3 -iname '*.zip' -not -path './unzipped_project/*' -print0 | while IFS= read -r -d '' z; do
+            if unzip -l "$z" | grep -q 'settings.gradle'; then
+              echo "Extracting $z"
+              unzip -o -q "$z" -d unzipped_project
+            fi
+          done
+
       - name: Locate Gradle project
         run: |
           SETTINGS=$(grep -rl --include=settings.gradle.kts 'rootProject.name = "ReachBooster"' . | head -n 1)
           if [ -z "$SETTINGS" ]; then SETTINGS=$(find . -name settings.gradle.kts -o -name settings.gradle | head -n 1); fi
-          if [ -z "$SETTINGS" ]; then echo "No Gradle project found in the repository"; exit 1; fi
+          if [ -z "$SETTINGS" ]; then
+            echo "No Gradle project found in the repository. Files in the repo:"
+            find . -maxdepth 3 -not -path './.git/*' | head -n 60
+            exit 1
+          fi
           DIR=$(dirname "$SETTINGS")
           echo "Gradle project found in: $DIR"
           echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
